@@ -1,175 +1,434 @@
 #include <iostream>
 #include <vector>
 #include <string>
-#include <iomanip>
+#include <windows.h>
+#include <cstdlib>
+#include <ctime>
 
 using namespace std;
 
-// Обьявление данных
-struct Cell {
-    int number;
+// ─────────────────────────────────────────────
+// СТРУКТУРЫ И ENUM
+// ─────────────────────────────────────────────
+
+struct Location {
+    int id;
     string name;
     string desc;
-    string branch;
-    int level;
-    int price;
+    vector<int> connections;
 };
 
-vector<Cell> tree;
-vector<bool> bought;   // куплена ли способность
-vector<bool> open_;    // можно ли её купить
+enum DoorState { CLOSED, OPEN };
+struct Door {
+    int id;
+    string name;
+    DoorState state;
+    bool hasLock;
+    int requiredKeyId;
+};
 
-int money = 15;
-// Инициализация данных
-void TreeInit() {
-    tree.push_back({ 1,"damage bust","Increases damage after evasion", "base",1, 1 });
+struct Item {
+    int id;
+    string name;
+    string type;
+};
 
-    tree.push_back({ 2,"Additional health","Adds 10 HP to the hero", "HP",2, 1 });
-    tree.push_back({ 3,"Skillful Parry","You gracefully parry the enemy's attack and turn their own damage back against them.", "Dodge",2, 1 });
-    tree.push_back({ 4,"Compressed air domain","Creates an air sphere that knocks enemies off their feet", "Mag",2, 1 });
-    tree.push_back({ 5,"A_kettlebell in_one's_trousers","Increased damage dealt to enemies", "Dmg",2, 1 });
+struct GameState {
+    bool killedMonsterNorth = false;
+    bool merchantAngry = false;
+    bool guardDefeated = false;
+    int currentLoc = 0;
+};
 
-    tree.push_back({ 6,"Vampiric Aura","When dealing damage to enemies, a portion of that damage heals the hero.", "HP",3, 1 });
-    tree.push_back({ 7,"Death Pact","If a hero takes a critical hit, they do not die; instead, they recover 30% of their health.", "HP",3, 1 });
+struct Player {
+    int hp = 10;
+    int maxHp = 10;
+    int hunger = 0;
+    int turnsSinceEat = 0;
+    int gold = 15;
+    int currentLoc;
+};
 
-    tree.push_back({ 8,"Baast's Dash","After the dash, a phantom of a panther travels along the dash path, dealing damage to enemies.", "Dodge",3, 1 });
-    tree.push_back({ 9,"The Hyena's Masochism","If an enemy hits the hero, the next attack against the hero has a 50% chance to miss.", "Dodge",3, 1 });
+// NPC Стражник (FSM)
+enum GuardState { PATROL, SUSPICION, ATTACK, RETURN };
+struct Guard {
+    int currentLoc = 0;
+    int pointA = 0;
+    int pointB = 1;
+    bool movingToB = true;
+    GuardState state = PATROL;
+    int turnsInState = 0;
+    int hp = 5;
+};
 
-    tree.push_back({ 10,"Singularity","Creates a region of strong gravity", "Mag",3, 1 });
-    tree.push_back({ 11,"Merlin's beard","Absorbs hero-buffing magic from enemies", "Mag",3, 1 });
+// ─────────────────────────────────────────────
+// ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ
+// ─────────────────────────────────────────────
+vector<Location> world;
+vector<Door> doors;
+vector<Item> inventory;
+Player player;
+GameState game;
+Guard guardNPC;
 
-    tree.push_back({ 12,"A Winning Charge","A charging strike that deals colossal damage", "Dmg",3, 1 });
-    tree.push_back({ 13,"Traumatic brain injury","A powerful blow that leaves enemies concussed", "Dmg",3, 1 });
+// ─────────────────────────────────────────────
+// ИНИЦИАЛИЗАЦИЯ
+// ─────────────────────────────────────────────
+void InitWorld() {
+    world.push_back({ 0, "Райские Врата", "Сияющий вход в высшие сферы. Золотые облака и мраморные арки.",{ 1, 2 } });
+    world.push_back({ 1, "Сад Эдема", "Пышный рай с реками молока и меда.",{ 0, 3 } });
+    world.push_back({ 2, "Зал Хроник", "Огромная библиотека с парящими свитками.",{ 0, 4 } });
+    world.push_back({ 3, "Озеро Слёз", "Мерцающее озеро, где очищаются печали.",{ 1, 5 } });
+    world.push_back({ 4, "Кузница Ангелов", "Здесь звучит стук молотов.",{ 2, 6 } });
+    world.push_back({ 5, "Лес Забвения", "Туманный лес потерянных душ.",{ 3, 7 } });
+    world.push_back({ 6, "Небесная Обитель", "Святилище чистого света.",{ 4, 8 } });
+    world.push_back({ 7, "Провал Титанов", "Глубокая бездна с закованными титанами.",{ 5, 9 } });
+    world.push_back({ 8, "Звездный Мост", "Мост из звездной пыли.",{ 6, 9 } });
+    world.push_back({ 9, "Тронный Зал", "Конечная цель вознесшихся.",{ 8 } });
 
-    tree.push_back({ 14,"Juggernaut","For each enemy under a crowd-control effect, you gain health equal to 2.5%", "HP",4, 2 });
-    tree.push_back({ 15,"Breakthrough of Death","Killing an enemy after taking fatal damage restores 100% of your health and grants temporary invisibility", "HP+Dodge",4, 2 });
-    tree.push_back({ 16,"Gravitational Wound","Upon taking damage, a small flash occurs that draws in enemies.", "Mag+Dodge",4, 2 });
-    tree.push_back({ 17,"Astral Explosion","A charged strike knocks the astral body out of an enemy, who then takes damage.", "Mag+Dmg",4, 2 });
-    tree.push_back({ 18,"Lithospheric fault","A combo of ground-based strikes that launch enemies into the air and deal massive damage.", "Dmg",3, 2 });
+    doors.push_back({ 0, "Дверь в Зал Хроник", CLOSED, true, 0 });
+    doors.push_back({ 1, "Врата в Лес Забвения", CLOSED, true, 1 });
+    doors.push_back({ 2, "Врата Творца", OPEN, false, -1 });
 
-    bought.assign(tree.size(), false);
-    open_.assign(tree.size(), false);
-    open_[0] = true;   // первая способность открыта сразу
+    inventory.push_back({ 0, "Ключ от Хроник", "key" });
+    inventory.push_back({ 1, "Ключ от Леса", "key" });
+    inventory.push_back({ 2, "Райский плод", "food" });
+
+    guardNPC.currentLoc = 0;
+    guardNPC.state = PATROL;
 }
 
-// Проверка: доступна ли способность i для покупки?
-// Уровень 1 открыт всегда.
-// Иначе ищем купленную способность уровня i-1 с общей частью ветки.
-bool IsOpen(int i) {
-    if (tree[i].level == 1) return true;
+// ─────────────────────────────────────────────
+// ФУНКЦИИ ОТОБРАЖЕНИЯ
+// ─────────────────────────────────────────────
 
-    for (int j = 0; j < (int)tree.size(); j++) {
-        if (!bought[j]) continue;                          // пропускаем некупленные
-        if (tree[j].level != tree[i].level - 1) continue;  // нужен строго предыдущий уровень
+// Показывает локацию и её описание. Вызывается ТОЛЬКО при входе или по команде.
+void ShowCurrentLocation() {
+    Location& current = world[player.currentLoc];
+    cout << "\n========================================\n";
+    cout << "ЛОКАЦИЯ: " << current.name << "\n";
+    cout << "========================================\n";
+    cout << current.desc << "\n\n";
+}
 
-        // Полное совпадение названия ветки
-        if (tree[j].branch == tree[i].branch) return true;
+// Выводит только статус игрока в одну строку
+void ShowStatus() {
+    cout << "[HP: " << player.hp << "/" << player.maxHp << "] ";
+    cout << "[Голод: " << player.hunger << "/10] ";
+    cout << "[Золото: " << player.gold << "]\n";
+}
 
-        // Для составных веток вида "HP+Dodge" достаточно совпадения любой части
-        if (tree[i].branch.find("HP") != string::npos && tree[j].branch.find("HP") != string::npos) return true;
-        if (tree[i].branch.find("Dodge") != string::npos && tree[j].branch.find("Dodge") != string::npos) return true;
-        if (tree[i].branch.find("Mag") != string::npos && tree[j].branch.find("Mag") != string::npos) return true;
-        if (tree[i].branch.find("Dmg") != string::npos && tree[j].branch.find("Dmg") != string::npos) return true;
-        if (tree[i].branch.find("base") != string::npos && tree[j].branch.find("base") != string::npos) return true;
+// ─────────────────────────────────────────────
+// ЛОГИКА ВЗАИМОДЕЙСТВИЙ
+// ─────────────────────────────────────────────
+
+void OpenShop() {
+    if (game.merchantAngry) {
+        cout << "[!] Торговец обижен и не хочет с вами разговаривать.\n";
+        return;
     }
-    return false;
-}
-// Таблица Древа
-void ShowTree() {
-    cout << "\n============================== SKILL TREE ==============================\n";
-    cout << "Money: " << money << "\n";
-    cout << "  # | Status   | Name                           | Branch   | Lvl | Price\n";
-    cout << "----+----------+--------------------------------+----------+-----+------\n";
-
-    for (int i = 0; i < (int)tree.size(); i++) {
-        string st;
-        if (bought[i])       st = "[BOUGHT]";   // уже куплена
-        else if (IsOpen(i))  st = "[OPEN]  ";   // можно купить
-        else                 st = "[LOCKED]";   // закрыта
-
-        cout << setw(2) << right << tree[i].number << " | "
-            << setw(8) << left << st
-            << " | "
-            << setw(30) << left << tree[i].name.substr(0, 29) // Обрезаем, если имя слишком длинное
-            << " | "
-            << setw(8) << left << tree[i].branch
-            << " | "
-            << setw(3) << right << tree[i].level
-            << " | "
-            << setw(5) << right << tree[i].price << "\n";
+    cout << "\n--- ЛАВКА ТОРГОВЦА ---\n";
+    cout << "1. Купить зелье HP (5 золота)\n";
+    cout << "2. Купить еду (3 золота)\n";
+    cout << "0. Уйти\n";
+    cout << "Золото: " << player.gold << "\nВыбор: ";
+    int choice; cin >> choice;
+    if (choice == 1 && player.gold >= 5) {
+        player.gold -= 5;
+        inventory.push_back({ 3, "Зелье HP", "potion" });
+        cout << ">> Куплено зелье HP.\n";
     }
-    cout << "=========================================================================\n";
+    else if (choice == 2 && player.gold >= 3) {
+        player.gold -= 3;
+        inventory.push_back({ 2, "Райский плод", "food" });
+        cout << ">> Куплена еда.\n";
+    }
+    else if (choice != 0) {
+        cout << ">> Недостаточно золота или отмена.\n";
+    }
 }
-// Логика древа
-void TreeSystem() {
-    int choice;
-    while (true) {
-        cout << "\n1. Show tree\n2. Buy ability\n3. Show description\n4. Gain +2 coins\n0. Exit\nChoice: ";
-        cin >> choice;
 
-        if (choice == 0) break;   // выход из меню
+void TalkToMerchant() {
+    if (game.merchantAngry) {
+        cout << "Торговец: \"Я с тобой не разговариваю.\"\n";
+        return;
+    }
 
-        if (choice == 1) {
-            // Показать всё дерево
-            ShowTree();
-        }
-        else if (choice == 2) {
-            // Покупка способности
-            ShowTree();
-            cout << "Ability number: ";
-            int n; cin >> n;
-            int i = n - 1;
+    cout << "\nТорговец: \"Чего надо?\"\n";
+    cout << "A) Хочу купить зелья.\n";
+    cout << "B) Где здесь проход на север?\n";
+    cout << "C) Проваливай, старик.\n";
+    cout << "Выбор (A/B/C): ";
 
-            if (n < 1 || n >(int)tree.size()) {
-                cout << "! No ability with that number.\n"; // нет такого номера
-            }
-            else if (bought[i]) {
-                cout << "! Already purchased.\n"; // уже куплено
-            }
-            else if (!IsOpen(i)) {
-                cout << "! Locked. Buy an ability of the previous level in this branch first.\n"; // закрыто
-            }
-            else if (money < tree[i].price) {
-                cout << "! Not enough money (need " << tree[i].price << ").\n"; // не хватает денег
-            }
-            else {
-                //списываем деньги и отмечаем покупку
-                money -= tree[i].price;
-                bought[i] = true;
-                cout << ">> Purchased: " << tree[i].name << "\n";
-                cout << ">> " << tree[i].desc << "\n";
-                cout << ">> Money left: " << money << "\n";
-            }
-        }
-        else if (choice == 3) { // Просмотр описания
+    char choice; cin >> choice;
 
-            cout << "Ability number: ";
-            int n; cin >> n;
-            if (n < 1 || n >(int)tree.size()) {
-                cout << "! No ability with that number.\n";
-            }
-            else {
-                int i = n - 1;
-                cout << "\n" << tree[i].name << " (#" << tree[i].number << ")\n";
-                cout << "Branch: " << tree[i].branch << " | Level: " << tree[i].level
-                    << " | Price: " << tree[i].price << "\n";
-                cout << tree[i].desc << "\n";
-            }
-        }
-        else if (choice == 4) {
-            // Тестовая награда для проверки прогресса
-            money += 2;
-            cout << ">> +2 coins. Now: " << money << "\n";
+    if (choice == 'A' || choice == 'a') {
+        OpenShop();
+    }
+    else if (choice == 'B' || choice == 'b') {
+        if (game.killedMonsterNorth) {
+            cout << "Торговец: \"Слухи о тебе ходят. Бесплатно скажу: проход за старой башней.\"\n";
+            cout << "[!] Вы узнали проход на север!\n";
         }
         else {
-            cout << "! Invalid option.\n";   // неверный пункт меню
+            cout << "Торговец: \"Не знаю ничего. Купи чего-нибудь.\"\n";
+        }
+    }
+    else if (choice == 'C' || choice == 'c') {
+        cout << "Торговец: \"Ах ты так! Пошел вон, и не возвращайся!\"\n";
+        game.merchantAngry = true;
+        cout << "[!] Магазин закрыт навсегда.\n";
+    }
+}
+
+void StartCombat() {
+    cout << "\n=== БОЙ СО СТРАЖНИКОМ ===\n";
+    while (player.hp > 0 && guardNPC.hp > 0) {
+        cout << "\nВаше HP: " << player.hp << " | HP Стражника: " << guardNPC.hp << "\n";
+        cout << "1. Атаковать\n2. Защищаться\n3. Бежать\nВыбор: ";
+        int action; cin >> action;
+
+        if (action == 1) {
+            int dmg = rand() % 3 + 1;
+            guardNPC.hp -= dmg;
+            cout << ">> Вы нанесли " << dmg << " урона стражнику!\n";
+            if (guardNPC.hp <= 0) break;
+
+            int guardDmg = rand() % 2 + 1;
+            player.hp -= guardDmg;
+            cout << ">> Стражник нанес вам " << guardDmg << " урона!\n";
+        }
+        else if (action == 2) {
+            cout << ">> Вы защищаетесь.\n";
+            if (rand() % 2 == 0) {
+                cout << ">> Стражник промахнулся!\n";
+            }
+            else {
+                player.hp -= 1;
+                cout << ">> Стражник нанес вам 1 урон сквозь защиту.\n";
+            }
+        }
+        else if (action == 3) {
+            if (rand() % 2 == 0) {
+                cout << ">> Вы успешно сбежали!\n";
+                return;
+            }
+            else {
+                cout << ">> Побег не удался! Стражник атакует.\n";
+                player.hp -= 2;
+            }
+        }
+
+        if (player.hp <= 0) {
+            cout << ">> Вы погибли в бою...\n";
+            exit(0);
+        }
+    }
+
+    if (guardNPC.hp <= 0) {
+        cout << ">> Вы победили стражника!\n";
+        game.guardDefeated = true;
+        player.gold += 5;
+        cout << ">> Получено 5 золота.\n";
+    }
+}
+
+// ─────────────────────────────────────────────
+// ОБНОВЛЕНИЕ NPC И МИРА
+// ─────────────────────────────────────────────
+void UpdateGuard() {
+    if (game.guardDefeated) return;
+
+    if (guardNPC.state == ATTACK) {
+        if (player.currentLoc == guardNPC.currentLoc) {
+            cout << ">> [Стражник атакует! Начинается бой!]\n";
+            StartCombat();
+            guardNPC.state = RETURN;
+            return;
+        }
+        else {
+            guardNPC.state = RETURN;
+        }
+    }
+
+    switch (guardNPC.state) {
+    case PATROL: {
+        int nextTarget = guardNPC.movingToB ? guardNPC.pointB : guardNPC.pointA;
+        if (guardNPC.currentLoc == nextTarget) {
+            guardNPC.movingToB = !guardNPC.movingToB;
+            nextTarget = guardNPC.movingToB ? guardNPC.pointB : guardNPC.pointA;
+        }
+        guardNPC.currentLoc = nextTarget;
+
+        if (player.currentLoc == guardNPC.currentLoc) {
+            guardNPC.state = SUSPICION;
+            guardNPC.turnsInState = 0;
+            cout << ">> [Стражник заметил вас!]\n";
+        }
+        break;
+    }
+    case SUSPICION: {
+        guardNPC.turnsInState++;
+        if (player.currentLoc == guardNPC.currentLoc) {
+            guardNPC.state = ATTACK;
+            guardNPC.turnsInState = 0;
+            cout << ">> [Стражник перешел в Атаку!]\n";
+        }
+        else if (guardNPC.turnsInState > 3) {
+            guardNPC.state = RETURN;
+        }
+        break;
+    }
+    case RETURN: {
+        guardNPC.currentLoc = guardNPC.pointA;
+        guardNPC.state = PATROL;
+        cout << ">> [Стражник вернулся на пост.]\n";
+        break;
+    }
+    }
+}
+
+void ProcessTurn() {
+    player.turnsSinceEat++;
+    if (player.turnsSinceEat >= 10) {
+        player.hunger = 10;
+        player.hp -= 1;
+        cout << ">> [ГОЛОД] Вы теряете 1 HP.\n";
+        if (player.hp <= 0) exit(0);
+    }
+    else {
+        player.hunger = player.turnsSinceEat;
+    }
+    UpdateGuard();
+}
+
+// Вывод меню перемещения (без дублирования описания локации)
+void ShowTravelOptions() {
+    Location& current = world[player.currentLoc];
+    cout << "Куда идти?\n";
+    for (int nextId : current.connections) {
+        int doorIdx = -1;
+        if (nextId == 2) doorIdx = 0;
+        if (nextId == 5) doorIdx = 1;
+        if (nextId == 9) doorIdx = 2;
+
+        string doorStatus = "";
+        if (doorIdx != -1) {
+            doorStatus = (doors[doorIdx].state == OPEN) ? " [Открыто]" : " [Заперто]";
+        }
+        cout << " -> [" << nextId << "] " << world[nextId].name << doorStatus << "\n";
+    }
+}
+
+// ─────────────────────────────────────────────
+// ГЛАВНЫЙ ЦИКЛ
+// ─────────────────────────────────────────────
+void GameLoop() {
+    // При старте игры показываем локацию один раз
+    ShowCurrentLocation();
+
+    while (true) {
+        ShowStatus();
+        cout << "\nДействия:\n";
+        cout << "1. Идти\n";
+        cout << "2. Взаимодействовать (Торговец / Дверь)\n";
+        cout << "3. Инвентарь\n";
+        cout << "4. Осмотреться\n";
+        cout << "0. Выход\n";
+        cout << "Выбор: ";
+
+        int action; cin >> action;
+
+        if (action == 0) break;
+
+        if (action == 1) {
+            ShowTravelOptions();
+            cout << "Введите ID локации: ";
+            int choice; cin >> choice;
+            bool found = false;
+            for (int nextId : world[player.currentLoc].connections) {
+                if (nextId == choice) {
+                    found = true;
+                    int doorIdx = -1;
+                    if (choice == 2) doorIdx = 0;
+                    if (choice == 5) doorIdx = 1;
+                    if (choice == 9) doorIdx = 2;
+
+                    if (doorIdx != -1 && doors[doorIdx].state == CLOSED) {
+                        cout << "\n[!] Дверь заперта.\n";
+                        break;
+                    }
+                    player.currentLoc = choice;
+                    ProcessTurn();
+                    // Показываем новую локацию только при переходе!
+                    ShowCurrentLocation();
+                    break;
+                }
+            }
+            if (!found) cout << "\n[!] Нет пути в эту локацию.\n";
+        }
+        else if (action == 2) {
+            if (player.currentLoc == 0) {
+                cout << "1. Поговорить с торговцем\n2. Открыть дверь\nВыбор: ";
+                int sub; cin >> sub;
+                if (sub == 1) {
+                    TalkToMerchant();
+                    ProcessTurn();
+                }
+                else if (sub == 2) {
+                    cout << "ID двери (0 или 1): "; int d; cin >> d;
+                    if (d == 0 || d == 1) {
+                        bool opened = false;
+                        for (int i = 0; i < (int)inventory.size(); i++) {
+                            if (inventory[i].type == "key" && inventory[i].id == doors[d].requiredKeyId) {
+                                doors[d].state = OPEN;
+                                cout << ">> Дверь открыта!\n";
+                                opened = true;
+                                ProcessTurn();
+                                break;
+                            }
+                        }
+                        if (!opened) cout << ">> Заперто. Нужен ключ.\n";
+                    }
+                }
+            }
+            else {
+                cout << ">> Здесь не с кем говорить и нечего открывать.\n";
+            }
+        }
+        else if (action == 3) {
+            cout << "\nИнвентарь:\n";
+            if (inventory.empty()) cout << " (пусто)\n";
+            for (int i = 0; i < (int)inventory.size(); i++)
+                cout << i << ". " << inventory[i].name << "\n";
+
+            cout << "Использовать предмет? (введите номер или -1 для отмены): ";
+            int invId; cin >> invId;
+            if (invId >= 0 && invId < (int)inventory.size()) {
+                if (inventory[invId].type == "food" || inventory[invId].type == "potion") {
+                    player.hunger = 0;
+                    player.turnsSinceEat = 0;
+                    cout << ">> Вы использовали " << inventory[invId].name << ". Сытость восстановлена.\n";
+                    if (player.hp < player.maxHp) player.hp += 2; // Зелья/еда лечат
+                    inventory.erase(inventory.begin() + invId);
+                    ProcessTurn();
+                }
+                else {
+                    cout << ">> Этот предмет нельзя использовать сейчас.\n";
+                }
+            }
+        }
+        else if (action == 4) {
+            ShowCurrentLocation();
         }
     }
 }
 
 int main() {
+    SetConsoleCP(CP_UTF8);
+    SetConsoleOutputCP(CP_UTF8);
     srand(time(0));
-    TreeInit();       // загружаем базу способностей
-    TreeSystem();     // запускаем меню
+    InitWorld();
+    GameLoop();
     return 0;
 }
